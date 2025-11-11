@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>2048 — Game</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<style>
+  :root { color-scheme: dark; }
+  body { font-family: system-ui, Arial, sans-serif; margin:0; background:#0e0f17; color:#eef1f7; }
+  .wrap { max-width: 820px; margin: 5vh auto; padding: 28px; background:#171a23; border-radius:16px; box-shadow: 0 10px 30px rgba(0,0,0,.35); }
+  h2 { margin: 0 0 6px 0; }
+  .sub { color:#aeb6d0; margin:0 0 14px; }
+  .bar { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  .chip { padding:8px 12px; border-radius:999px; background:#0e111a; border:1px solid #2b3041; }
+  .btn { padding:10px 14px; border-radius:10px; border:1px solid #2b3041; background:#0e111a; color:#eef1f7; cursor:pointer; }
+  .btn.primary { background:#5964ff; border-color:#5964ff; color:#fff; }
+  .board { margin-top:18px; width: min(92vw, 520px); aspect-ratio: 1; background:#0e111a; border:1px solid #2b3041; border-radius:16px; padding:10px; display:grid; grid-template-columns: repeat(4, 1fr); gap:10px; }
+  .cell { background:#1b2030; border-radius:12px; position:relative; overflow:hidden; }
+  .tile { position:absolute; inset:0; display:flex; justify-content:center; align-items:center; font-weight:800; font-size: clamp(18px, 5vw, 34px); border-radius:12px; transform: scale(0.95); transition: transform 120ms ease; }
+  .tile.new { animation: pop 140ms ease-out; }
+  @keyframes pop { from { transform: scale(0.6); opacity: 0; } to { transform: scale(1); opacity:1; } }
+  /* tile colors */
+  .t2{background:#eee4da;color:#776e65}.t4{background:#ede0c8;color:#776e65}
+  .t8{background:#f2b179}.t16{background:#f59563}.t32{background:#f67c5f}
+  .t64{background:#f65e3b}.t128{background:#edcf72;color:#f9f6f2}
+  .t256{background:#edcc61;color:#f9f6f2}.t512{background:#edc850;color:#f9f6f2}
+  .t1024{background:#edc53f;color:#f9f6f2}.t2048{background:#edc22e;color:#f9f6f2}
+  .overlay { position: absolute; inset:0; background: rgba(14,15,23,.85); display:none; align-items:center; justify-content:center; border-radius:16px; }
+  .overlay.show { display:flex; }
+  .card { background:#0e111a; border:1px solid #2b3041; border-radius:14px; padding:18px; text-align:center; max-width: 90%; }
+  .card h3 { margin:0 0 8px; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <h2>Hi {{ name }} 👋</h2>
+    <p class="sub">Reach <strong>2048</strong>. Use arrow keys or swipe. Tiles spawn as <strong>2</strong> (90%) or <strong>4</strong> (10%).</p>
+
+    <div class="bar">
+      <div class="chip">Score: <strong id="score">0</strong></div>
+      <div class="chip">Best (session): <strong id="best">{{ best_score }}</strong></div>
+      <div class="chip">Best Tile: <strong id="bestTile">{{ best_tile }}</strong></div>
+      <div class="chip">Games: <strong id="games">{{ games }}</strong></div>
+      <button class="btn primary" id="newGameBtn">New Game</button>
+      <form action="/reset" method="post" style="margin-left:auto">
+        <button class="btn" type="submit">Quit</button>
+      </form>
+    </div>
+
+    <div class="board" id="board" tabindex="0" aria-label="2048 board"></div>
+
+    <div class="overlay" id="overlay">
+      <div class="card">
+        <h3 id="overlayTitle">Game Over</h3>
+        <p id="overlayMsg"></p>
+        <button class="btn primary" id="playAgain">Play Again</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+  // --- 2048 core ---
+  const size = 4;
+  let grid, score, bestTile;
+  const boardEl = document.getElementById('board');
+  const scoreEl = document.getElementById('score');
+  const bestEl = document.getElementById('best');
+  const bestTileEl = document.getElementById('bestTile');
+  const gamesEl = document.getElementById('games');
+  const overlay = document.getElementById('overlay');
+  const overlayTitle = document.getElementById('overlayTitle');
+  const overlayMsg = document.getElementById('overlayMsg');
+
+  function emptyGrid() { return Array.from({length:size}, () => Array(size).fill(0)); }
+
+  function randomEmptyCell() {
+    const empties = [];
+    for (let r=0;r<size;r++) for (let c=0;c<size;c++) if (grid[r][c] === 0) empties.push([r,c]);
+    if (empties.length === 0) return null;
+    return empties[Math.floor(Math.random()*empties.length)];
+  }
+
+  function spawnTile() {
+    const pos = randomEmptyCell();
+    if (!pos) return;
+    const [r,c] = pos;
+    grid[r][c] = Math.random() < 0.9 ? 2 : 4;
+    draw();
+    markNew(r,c);
+  }
+
+  function setup() {
+    grid = emptyGrid();
+    score = 0;
+    bestTile = Math.max(...grid.flat());
+    updateHUD();
+    // build cells
+    boardEl.innerHTML = '';
+    for (let i=0;i<size*size;i++) {
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      boardEl.appendChild(cell);
+    }
+    spawnTile(); spawnTile();
+    boardEl.focus({preventScroll:true});
+  }
+
+  function updateHUD() {
+    scoreEl.textContent = score;
+    bestTile = Math.max(bestTile, ...grid.flat());
+    bestTileEl.textContent = bestTile;
+    if (score > Number(bestEl.textContent)) bestEl.textContent = score;
+  }
+
+  function draw() {
+    const cells = [...boardEl.children];
+    // clear existing tiles
+    cells.forEach(c => c.innerHTML = '');
+    for (let r=0;r<size;r++) for (let c=0;c<size;c++) {
+      const v = grid[r][c];
+      if (!v) continue;
+      const tile = document.createElement('div');
+      tile.className = 'tile t'+v;
+      tile.textContent = v;
+      cells[r*size + c].appendChild(tile);
+    }
+  }
+
+  function markNew(r,c){
+    const idx = r*size + c;
+    const tile = boardEl.children[idx].querySelector('.tile');
+    if (tile) tile.classList.add('new');
+    setTimeout(()=> tile && tile.classList.remove('new'), 180);
+  }
+
+  function move(direction) {
+    // direction: 'left','right','up','down'
+    let moved = false, gained = 0;
+
+    const line = i => direction==='left'||direction==='right'
+      ? grid[i].slice()
+      : grid.map(row => row[i]);
+
+    const setLine = (i, arr) => {
+      if (direction==='left'||direction==='right') grid[i] = arr;
+      else for (let r=0;r<size;r++) grid[r][i] = arr[r];
+    };
+
+    const normalize = arr => {
+      // strip zeros
+      arr = arr.filter(x => x !== 0);
+      // merge
+      const out = [];
+      for (let i=0;i<arr.length;i++){
+        if (arr[i] === arr[i+1]) { const v = arr[i]*2; out.push(v); gained += v; i++; }
+        else out.push(arr[i]);
+      }
+      // pad zeros
+      while (out.length < size) out.push(0);
+      return out;
+    };
+
+    for (let i=0;i<size;i++) {
+      let arr = line(i);
+      if (direction==='right'||direction==='down') arr.reverse();
+      const orig = arr.slice();
+      arr = normalize(arr);
+      if (direction==='right'||direction==='down') arr.reverse();
+      setLine(i, arr);
+      if (!arraysEqual(arr, flipIfNeeded(orig, direction))) moved = true;
+    }
+
+    if (moved) {
+      score += gained;
+      updateHUD();
+      spawnTile();
+      if (isGameOver()) endGame(false);
+      if (bestTile >= 2048) celebrate2048();
+      // push bests to server opportunistically
+      maybeSync(false);
+    }
+  }
+
+  function arraysEqual(a,b){ return a.length===b.length && a.every((v,i)=>v===b[i]); }
+  function flipIfNeeded(arr, dir){
+    const a = arr.slice(); if (dir==='right'||dir==='down') a.reverse(); return (dir==='right'||dir==='down') ? a.reverse() : a;
+  }
+
+  function canMove() {
+    // empty cell?
+    if (grid.flat().some(v => v===0)) return true;
+    // adjacent equal?
+    for (let r=0;r<size;r++) for (let c=0;c<size;c++) {
+      const v = grid[r][c];
+      if (r+1<size && grid[r+1][c]===v) return true;
+      if (c+1<size && grid[r][c+1]===v) return true;
+    }
+    return false;
+  }
+  function isGameOver(){ return !canMove(); }
+
+  function endGame(won) {
+    overlayTitle.textContent = won ? 'You made 2048! 🎉' : 'Game Over 💀';
+    overlayMsg.textContent = `Score: ${score} • Best tile: ${bestTile}`;
+    overlay.classList.add('show');
+    maybeSync(true);
+  }
+
+  function celebrate2048(){
+    // light bounce on tiles >= 1024
+    document.querySelectorAll('.tile').forEach(t=>{
+      const val = parseInt(t.textContent,10);
+      if (val>=1024){ t.style.transform='scale(1.05)'; setTimeout(()=>t.style.transform='scale(1)', 160); }
+    });
+  }
+
+  // --- input ---
+  window.addEventListener('keydown', (e)=>{
+    const k = e.key;
+    if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(k)) {
+      e.preventDefault();
+      move(k==='ArrowLeft'?'left':k==='ArrowRight'?'right':k==='ArrowUp'?'up':'down');
+    }
+  });
+
+  // touch/swipe
+  let sx=0, sy=0;
+  boardEl.addEventListener('touchstart', e=>{ const t=e.changedTouches[0]; sx=t.clientX; sy=t.clientY; }, {passive:true});
+  boardEl.addEventListener('touchend', e=>{
+    const t = e.changedTouches[0]; const dx=t.clientX-sx, dy=t.clientY-sy;
+    const ax=Math.abs(dx), ay=Math.abs(dy);
+    if (Math.max(ax,ay) < 24) return; // threshold
+    if (ax>ay) move(dx<0?'left':'right'); else move(dy<0?'up':'down');
+  }, {passive:true});
+
+  // buttons
+  document.getElementById('newGameBtn').addEventListener('click', ()=>{ overlay.classList.remove('show'); setup(); });
+  document.getElementById('playAgain').addEventListener('click', ()=>{ overlay.classList.remove('show'); setup(); });
+
+  // server sync
+  let syncTimer = null;
+  function maybeSync(isGameOver){
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(()=> {
+      fetch('/result', {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({ score, bestTile, isGameOver })
+      }).then(r=>r.json()).then(stats=>{
+        if (stats && typeof stats.best_score !== 'undefined'){
+          document.getElementById('best').textContent = stats.best_score;
+          document.getElementById('bestTile').textContent = stats.best_tile;
+          document.getElementById('games').textContent = stats.games;
+        }
+      }).catch(()=>{});
+    }, isGameOver ? 0 : 300);
+  }
+
+  // init
+  setup();
+</script>
+</body>
+</html>
