@@ -2,10 +2,11 @@ pipeline {
   agent any
 
   environment {
-    REGISTRY = "docker.io"
-    IMAGE_NAME = "your-dockerhub-username/game-2048"
-    IMAGE_TAG = "latest"
-  }
+  REGISTRY   = "docker.io"
+  IMAGE_NAME = "manaswinik10/game-2048"   // <-- your Docker Hub repo
+  IMAGE_TAG  = "latest"
+}
+
 
   stages {
     stage('Checkout') {
@@ -45,3 +46,4 @@ pipeline {
     failure { echo 'Build or deployment failed.' }
   }
 }
+
